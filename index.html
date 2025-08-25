@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Bitcoin Price Tracker</title>
+  <style>
+    body {
+      margin: 0;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+      height: 100vh;
+      background: #0d1117;
+      color: #f0f6fc;
+      font-family: Arial, sans-serif;
+      flex-direction: column;
+    }
+    #price {
+      font-size: 4rem;
+      font-weight: bold;
+      transition: color 0.2s ease;
+    }
+    .up { color: #00ff88; }
+    .down { color: #ff3355; }
+    #delta {
+      font-size: 1rem;
+      margin-top: 0.5rem;
+      opacity: 0.8;
+    }
+    #status {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      font-size: 0.9rem;
+      padding: 6px 10px;
+      border-radius: 6px;
+    }
+    #status.online { background: #003300; color: #00ff88; }
+    #status.offline { background: #330000; color: #ff3355; }
+    #reconnect {
+      margin-top: 1rem;
+      padding: 8px 14px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #21262d;
+      color: #f0f6fc;
+    }
+    #warning {
+      position: absolute;
+      top: 20px;
+      left: 50%;
+      transform: translateX(-50%);
+      background: #ffcc00;
+      color: #000;
+      padding: 10px;
+      border-radius: 8px;
+      font-size: 0.9rem;
+      display: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="warning">⚠️ Please run this page via a local or hosted server (not file://).<br/>
+  Example: <code>python -m http.server 3000</code> → open <a href="http://localhost:3000" style="color:blue">http://localhost:3000</a></div>
+
+  <div id="status" class="offline">Connecting…</div>
+  <div id="price">--</div>
+  <div id="delta"></div>
+  <button id="reconnect" style="display:none;">Reconnect</button>
+
+<script>
+(function(){
+  const priceEl = document.getElementById("price");
+  const deltaEl = document.getElementById("delta");
+  const statusEl = document.getElementById("status");
+  const reconnectBtn = document.getElementById("reconnect");
+  const warningEl = document.getElementById("warning");
+
+  if (window.location.protocol === "file:") {
+    warningEl.style.display = "block";
+  }
+
+  let lastPrice = null;
+  let ws = null;
+  let reconnectTimeout = null;
+  let fallbackInterval = null;
+
+  function updateStatus(online) {
+    statusEl.textContent = online ? "Online" : "Offline";
+    statusEl.className = online ? "online" : "offline";
+  }
+
+  function renderPrice(newPrice) {
+    if (lastPrice !== null) {
+      if (newPrice > lastPrice) {
+        priceEl.className = "up";
+        deltaEl.textContent = "+" + (newPrice - lastPrice).toFixed(2);
+      } else if (newPrice < lastPrice) {
+        priceEl.className = "down";
+        deltaEl.textContent = (newPrice - lastPrice).toFixed(2);
+      } else {
+        priceEl.className = "";
+        deltaEl.textContent = "";
+      }
+    }
+    priceEl.textContent = "$" + newPrice.toLocaleString();
+    lastPrice = newPrice;
+  }
+
+  function startFallback() {
+    if (fallbackInterval) return;
+    fallbackInterval = setInterval(async () => {
+      try {
+        const res = await fetch("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT");
+        const data = await res.json();
+        renderPrice(parseFloat(data.price));
+      } catch (err) {
+        console.error("REST fetch error:", err);
+      }
+    }, 200);
+  }
+
+  function stopFallback() {
+    if (fallbackInterval) {
+      clearInterval(fallbackInterval);
+      fallbackInterval = null;
+    }
+  }
+
+  function connectWS() {
+    ws = new WebSocket("wss://stream.binance.com:9443/ws/btcusdt@trade");
+    ws.onopen = () => {
+      console.log("WebSocket connected");
+      updateStatus(true);
+      stopFallback();
+    };
+    ws.onmessage = (event) => {
+      const data = JSON.parse(event.data);
+      const price = parseFloat(data.p);
+      renderPrice(price);
+    };
+    ws.onclose = () => {
+      console.warn("WebSocket closed");
+      updateStatus(false);
+      startFallback();
+      scheduleReconnect();
+    };
+    ws.onerror = (err) => {
+      console.error("WebSocket error", err);
+      ws.close();
+    };
+  }
+
+  function scheduleReconnect() {
+    if (reconnectTimeout) return;
+    reconnectTimeout = setTimeout(() => {
+      reconnectTimeout = null;
+      connectWS();
+    }, 5000);
+    reconnectBtn.style.display = "inline-block";
+  }
+
+  reconnectBtn.onclick = () => {
+    if (ws) ws.close();
+    connectWS();
+    reconnectBtn.style.display = "none";
+  };
+
+  connectWS();
+})();
+</script>
+</body>
+</html>
